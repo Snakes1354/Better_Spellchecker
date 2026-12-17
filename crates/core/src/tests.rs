@@ -131,3 +131,19 @@ fn every_autocorrect_entry_is_safe() {
         .collect();
     assert!(dead.is_empty(), "autocorrect entries blocked by the dictionary: {dead:?}");
 }
+
+#[test]
+fn flags_wordy_phrases_as_style() {
+    let issues = checker().check("In order to win, we basically trained daily.");
+    let wordy = issues.iter().find(|i| i.text == "In order to").expect("in order to flagged");
+    assert_eq!(wordy.category, Category::Style);
+    assert_eq!(wordy.fixes[0].replacement, "To");
+    let filler = issues.iter().find(|i| i.text.starts_with("basically")).expect("basically flagged");
+    assert_eq!(filler.fixes[0].replacement, "");
+}
+
+#[test]
+fn hedging_is_style() {
+    let issues = checker().check("I would argue that it is fine.");
+    assert!(issues.iter().any(|i| i.rule == "Hedging" && i.category == Category::Style));
+}

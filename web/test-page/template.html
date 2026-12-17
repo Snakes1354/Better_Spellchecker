@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<!--
+  Better Spellchecker: M1 test page.
+
+  Privacy: this Content-Security-Policy forbids the page from connecting to
+  ANY server (connect-src 'none'), loading anything from outside, or sending
+  forms. The browser itself enforces it, so your text cannot leave this page.
+-->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'; connect-src 'none'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Better Spellchecker: test page</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1dc;
+    --spelling: #d93025; --grammar: #1a73e8; --style: #188038; --accent: #1d1d1f;
+    --font: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --editor-font: 17px/1.7 Georgia, "Times New Roman", serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--font); }
+  header { padding: 20px 28px 8px; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 650; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  .privacy { display: inline-block; margin-top: 8px; padding: 3px 10px; border-radius: 99px;
+             background: #e6f4ea; color: #137333; font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; padding: 12px 28px 28px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  /* ---- Editor: a transparent textarea on top of a "backdrop" that draws underlines ---- */
+  .editor-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .toolbar .status { margin-left: auto; color: var(--muted); font-size: 13px; }
+  .editor { position: relative; height: 62vh; min-height: 320px; }
+  .editor textarea, .editor .backdrop {
+    position: absolute; inset: 0; margin: 0; border: 0; padding: 22px 26px;
+    font: var(--editor-font); letter-spacing: normal; white-space: pre-wrap; overflow-wrap: break-word;
+    word-break: normal; tab-size: 4; overflow-y: auto;
+  }
+  .editor .backdrop { color: transparent; pointer-events: none; overflow: hidden; }
+  .editor textarea { background: transparent; color: var(--ink); resize: none; outline: none; caret-color: var(--ink); }
+  .backdrop mark { color: transparent; background: none; border-bottom: 2.5px solid; border-radius: 1px; }
+  .backdrop mark.spelling { border-color: var(--spelling); }
+  .backdrop mark.grammar  { border-color: var(--grammar); }
+  .backdrop mark.style    { border-color: var(--style); }
+  .backdrop mark.active   { background: rgba(0,0,0,.07); }
+
+  button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: #fff; color: var(--ink);
+           padding: 5px 12px; border-radius: 8px; cursor: pointer; }
+  button:hover { background: #f1f0ec; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { background: #3a3a3d; }
+  button.link { border: 0; background: none; padding: 2px 0; color: var(--muted); text-decoration: underline; }
+
+  /* ---- Suggestion card ---- */
+  .card { position: fixed; z-index: 10; width: 320px; background: #fff; border: 1px solid var(--line);
+          border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); padding: 14px 16px; display: none; }
+  .card.open { display: block; }
+  .card .kind { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
+  .card .kind.spelling { color: var(--spelling); } .card .kind.grammar { color: var(--grammar); } .card .kind.style { color: var(--style); }
+  .card .message { margin: 6px 0 10px; }
+  .card .fixes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .card .why { background: var(--bg); border-radius: 8px; padding: 8px 10px; font-size: 13.5px; color: #3c3c40; margin-bottom: 10px; }
+  .card .why b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .card .actions { display: flex; gap: 14px; }
+
+  /* ---- Side panel ---- */
+  aside { display: flex; flex-direction: column; gap: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 14px; font-weight: 650; }
+  .counts { display: flex; gap: 14px; }
+  .count { flex: 1; text-align: center; }
+  .count .n { font-size: 24px; font-weight: 650; }
+  .count.spelling .n { color: var(--spelling); } .count.grammar .n { color: var(--grammar); } .count.style .n { color: var(--style); }
+  .count .label { font-size: 12px; color: var(--muted); }
+  label.toggle { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
+  .words { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; }
+  .words li { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .words li:last-child { border-bottom: 0; }
+  .words .x { border: 0; padding: 0 6px; color: var(--muted); }
+  .add-word { display: flex; gap: 6px; margin-top: 8px; }
+  .add-word input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; }
+  .loading { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(246,245,242,.9); z-index: 20; font-size: 16px; }
+  .loading.hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="loading" id="loading">Loading the dictionary…</div>
+
+<header>
+  <h1>Better Spellchecker: test page</h1>
+  <p>Type or paste writing below. Click an underlined word to see the fix and why.</p>
+  <span class="privacy">🔒 Runs entirely on this computer. This page is blocked from connecting to the internet.</span>
+</header>
+
+<main>
+  <section class="editor-card">
+    <div class="toolbar">
+      <button id="sample">Load example text</button>
+      <button id="clear">Clear</button>
+      <span class="status" id="status"></span>
+    </div>
+    <div class="editor">
+      <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+      <textarea id="text" spellcheck="false" autocomplete="off" autocapitalize="off"
+                placeholder="Start typing…" aria-label="Text to check"></textarea>
+    </div>
+  </section>
+
+  <aside>
+    <div class="panel">
+      <h2>Issues</h2>
+      <div class="counts">
+        <div class="count spelling"><div class="n" id="n-spelling">0</div><div class="label">Spelling</div></div>
+        <div class="count grammar"><div class="n" id="n-grammar">0</div><div class="label">Grammar</div></div>
+        <div class="count style"><div class="n" id="n-style">0</div><div class="label">Style</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Checks</h2>
+      <label class="toggle"><input type="checkbox" id="opt-spelling"> Spelling (red)</label>
+      <label class="toggle"><input type="checkbox" id="opt-grammar"> Grammar &amp; punctuation (blue)</label>
+      <label class="toggle"><input type="checkbox" id="opt-style"> Style &amp; clarity (green)</label>
+      <label class="toggle"><input type="checkbox" id="opt-oxford"> Require Oxford comma</label>
+      <label class="toggle"><input type="checkbox" id="opt-autocorrect"> Autocorrect obvious typos</label>
+      <p class="hint">Autocorrect fixes words like “teh” as you type. Press Ctrl+Z straight after to undo.</p>
+    </div>
+
+    <div class="panel">
+      <h2>Your dictionary</h2>
+      <ul class="words" id="words"></ul>
+      <div class="add-word">
+        <input id="new-word" placeholder="Add a word or name" aria-label="New word">
+        <button id="add-word">Add</button>
+      </div>
+      <p class="hint">Saved in this browser only.</p>
+    </div>
+  </aside>
+</main>
+
+<div class="card" id="card" role="dialog" aria-label="Suggestion">
+  <div class="kind" id="card-kind"></div>
+  <div class="message" id="card-message"></div>
+  <div class="fixes" id="card-fixes"></div>
+  <div class="why" id="card-why"><b>Why</b><span id="card-why-text"></span></div>
+  <div class="actions">
+    <button class="link" id="card-add">Add to dictionary</button>
+    <button class="link" id="card-ignore">Ignore</button>
+  </div>
+</div>
+
+<!-- The engine's browser glue code (generated by wasm-bindgen) is inserted here
+     by the build script, as text that becomes the background worker. -->
+<script id="engine-glue" type="text/plain">/*__ENGINE_GLUE__*/</script>
+<script id="engine-wasm" type="text/plain">__ENGINE_WASM_BASE64__</script>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// 1. The engine runs in a background worker so typing never stutters.
+// ---------------------------------------------------------------------------
+const WORKER_CODE = `
+  let checker = null;
+  self.onmessage = (event) => {
+    const { id, type, payload } = event.data;
+    let result = null;
+    try {
+      if (type === "init") {
+        wasm_bindgen.initSync({ module: payload.wasm });
+        checker = new wasm_bindgen.Checker(JSON.stringify(payload.settings), JSON.stringify(payload.words));
+      } else if (type === "check") {
+        const started = performance.now();
+        result = { issues: JSON.parse(checker.check(payload.text)), ms: performance.now() - started };
+      } else if (type === "autocorrect") {
+        result = checker.autocorrect(payload.word) ?? null;
+      } else if (type === "addWord") {
+        checker.addWord(payload.word);
+      } else if (type === "removeWord") {
+        checker.removeWord(payload.word);
+      } else if (type === "settings") {
+        checker.setSettings(JSON.stringify(payload.settings));
+      }
+      self.postMessage({ id, result });
+    } catch (error) {
+      self.postMessage({ id, error: String(error) });
+    }
+  };
+`;
+
+const glue = document.getElementById("engine-glue").textContent;
+const worker = new Worker(URL.createObjectURL(new Blob([glue, WORKER_CODE], { type: "text/javascript" })));
+let nextId = 0;
+const pending = new Map();
+worker.onmessage = ({ data }) => {
+  const { resolve, reject } = pending.get(data.id);
+  pending.delete(data.id);
+  data.error ? reject(new Error(data.error)) : resolve(data.result);
+};
+function engine(type, payload = {}, transfer = []) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ id, type, payload }, transfer);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 2. Saved preferences (this browser only).
+// ---------------------------------------------------------------------------
+const store = {
+  get(key, fallback) { try { return JSON.parse(localStorage.getItem("bs." + key)) ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem("bs." + key, JSON.stringify(value)); } catch {} },
+};
+let words = store.get("words", []);
+let prefs = store.get("prefs", { spelling: true, grammar: true, style: true, oxford: true, autocorrect: true });
+const ignored = new Set(); // "rule|text" pairs dismissed this session
+
+function engineSettings() {
+  return { spelling: prefs.spelling, grammar: prefs.grammar, style: prefs.style, rules: { OxfordComma: prefs.oxford } };
+}
+
+// ---------------------------------------------------------------------------
+// 3. Editor, underlines and checking.
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const textarea = $("text"), backdrop = $("backdrop"), card = $("card"), statusEl = $("status");
+let issues = [];
+let openIssue = null;
+let checkTimer = null;
+let checkGeneration = 0;
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+/** Redraw the underline layer to match the textarea text. */
+function render() {
+  const text = textarea.value;
+  let html = "", cursor = 0;
+  issues.forEach((issue, index) => {
+    if (issue.start < cursor) return;
+    html += escapeHtml(text.slice(cursor, issue.start));
+    const active = openIssue === issue ? " active" : "";
+    html += `<mark class="${issue.category}${active}" data-index="${index}">${escapeHtml(text.slice(issue.start, issue.end))}</mark>`;
+    cursor = issue.end;
+  });
+  // A trailing space keeps the last line's height in step with the textarea.
+  html += escapeHtml(text.slice(cursor)) + " ";
+  backdrop.innerHTML = html;
+  backdrop.scrollTop = textarea.scrollTop;
+
+  for (const category of ["spelling", "grammar", "style"]) {
+    $("n-" + category).textContent = issues.filter((i) => i.category === category).length;
+  }
+}
+
+/** Ask the engine to check the text; ignore results that arrive out of date. */
+async function check() {
+  const generation = ++checkGeneration;
+  const text = textarea.value;
+  const { issues: found, ms } = await engine("check", { text });
+  if (generation !== checkGeneration) return; // the text changed meanwhile
+  issues = found.filter((i) => !ignored.has(i.rule + "|" + i.text));
+  statusEl.textContent = text.trim() ? `Checked in ${Math.round(ms)} ms` : "";
+  if (openIssue) closeCard();
+  render();
+}
+
+function scheduleCheck(delay = 150) {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(check, delay);
+}
+
+/** Replace part of the text in a way that Ctrl+Z can undo. */
+function replaceRange(start, end, replacement, keepCaret) {
+  const caret = textarea.selectionStart;
+  textarea.focus();
+  textarea.setSelectionRange(start, end);
+  document.execCommand("insertText", false, replacement);
+  if (keepCaret) {
+    const shift = replacement.length - (end - start);
+    textarea.setSelectionRange(caret + shift, caret + shift);
+  }
+}
+
+// Shift existing underlines immediately as you type, so they don't jump about
+// while the new check runs.
+let lastValue = "";
+textarea.addEventListener("input", (event) => {
+  const value = textarea.value;
+  const delta = value.length - lastValue.length;
+  const editAt = textarea.selectionStart - Math.max(delta, 0);
+  issues = issues
+    .filter((i) => i.end <= editAt || i.start >= editAt - Math.min(delta, 0))
+    .map((i) => (i.start >= editAt ? { ...i, start: i.start + delta, end: i.end + delta } : i));
+  lastValue = value;
+  render();
+  maybeAutocorrect(event);
+  scheduleCheck();
+});
+
+/** After a space or punctuation, fix the word just typed if it's an obvious typo. */
+async function maybeAutocorrect(event) {
+  if (!prefs.autocorrect || event.inputType !== "insertText" || !/^[\s.,;:!?)]$/.test(event.data ?? "")) return;
+  const end = textarea.selectionStart - 1;
+  const before = textarea.value.slice(0, end);
+  const match = before.match(/[A-Za-z']+$/);
+  if (!match) return;
+  const start = end - match[0].length;
+  const fixed = await engine("autocorrect", { word: match[0] });
+  // Only apply if the text hasn't moved on in the meantime.
+  if (fixed && textarea.value.slice(start, end) === match[0]) {
+    replaceRange(start, end, fixed, true);
+    lastValue = textarea.value;
+    statusEl.textContent = `Autocorrected “${match[0]}” → “${fixed}” (Ctrl+Z to undo)`;
+  }
+}
+
+textarea.addEventListener("scroll", () => { backdrop.scrollTop = textarea.scrollTop; closeCard(); });
+
+// ---------------------------------------------------------------------------
+// 4. Suggestion card.
+// ---------------------------------------------------------------------------
+textarea.addEventListener("click", () => {
+  const pos = textarea.selectionStart;
+  if (textarea.selectionEnd !== pos) return;
+  const index = issues.findIndex((i) => pos >= i.start && pos <= i.end);
+  index >= 0 ? openCard(index) : closeCard();
+});
+
+function openCard(index) {
+  openIssue = issues[index];
+  render();
+  const mark = backdrop.querySelector(`mark[data-index="${index}"]`);
+  const issue = openIssue;
+  const names = { spelling: "Spelling", grammar: "Grammar & punctuation", style: "Style & clarity" };
+
+  $("card-kind").textContent = names[issue.category];
+  $("card-kind").className = "kind " + issue.category;
+  $("card-message").textContent = issue.message;
+  $("card-why-text").textContent = issue.explanation || "No extra explanation for this rule yet.";
+  $("card-add").style.display = issue.category === "spelling" ? "" : "none";
+
+  const fixes = $("card-fixes");
+  fixes.innerHTML = "";
+  issue.fixes.forEach((fix, i) => {
+    const button = document.createElement("button");
+    button.textContent = fix.label;
+    if (i === 0) button.className = "primary";
+    button.onclick = () => {
+      replaceRange(issue.start, issue.end, fix.replacement, false);
+      lastValue = textarea.value;
+      closeCard();
+      scheduleCheck(0);
+    };
+    fixes.appendChild(button);
+  });
+
+  card.classList.add("open");
+  const rect = mark.getBoundingClientRect();
+  const top = rect.bottom + 8 + card.offsetHeight > innerHeight ? rect.top - card.offsetHeight - 8 : rect.bottom + 8;
+  card.style.top = Math.max(8, top) + "px";
+  card.style.left = Math.min(Math.max(8, rect.left), innerWidth - card.offsetWidth - 8) + "px";
+}
+
+function closeCard() {
+  if (!openIssue) return;
+  openIssue = null;
+  card.classList.remove("open");
+  render();
+}
+
+$("card-ignore").onclick = () => { ignored.add(openIssue.rule + "|" + openIssue.text); issues = issues.filter((i) => i !== openIssue); closeCard(); };
+$("card-add").onclick = () => { const word = openIssue.text; closeCard(); addWord(word); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeCard(); });
+document.addEventListener("mousedown", (e) => { if (!card.contains(e.target) && e.target !== textarea) closeCard(); });
+addEventListener("resize", closeCard);
+
+// ---------------------------------------------------------------------------
+// 5. Side panel: settings and dictionary.
+// ---------------------------------------------------------------------------
+const optionIds = { spelling: "opt-spelling", grammar: "opt-grammar", style: "opt-style", oxford: "opt-oxford", autocorrect: "opt-autocorrect" };
+for (const [key, id] of Object.entries(optionIds)) {
+  $(id).checked = prefs[key];
+  $(id).onchange = async () => {
+    prefs[key] = $(id).checked;
+    store.set("prefs", prefs);
+    if (key !== "autocorrect") { await engine("settings", { settings: engineSettings() }); check(); }
+  };
+}
+
+function renderWords() {
+  const list = $("words");
+  list.innerHTML = words.length ? "" : '<li class="hint">No words yet.</li>';
+  for (const word of [...words].sort((a, b) => a.localeCompare(b))) {
+    const li = document.createElement("li");
+    li.textContent = word;
+    const remove = document.createElement("button");
+    remove.className = "x"; remove.textContent = "✕"; remove.title = "Remove " + word;
+    remove.onclick = () => removeWord(word);
+    li.appendChild(remove);
+    list.appendChild(li);
+  }
+}
+async function addWord(word) {
+  word = word.trim();
+  if (!word || words.includes(word)) return;
+  words.push(word); store.set("words", words); renderWords();
+  await engine("addWord", { word }); check();
+}
+async function removeWord(word) {
+  words = words.filter((w) => w !== word); store.set("words", words); renderWords();
+  await engine("removeWord", { word }); check();
+}
+$("add-word").onclick = () => { addWord($("new-word").value); $("new-word").value = ""; };
+$("new-word").addEventListener("keydown", (e) => { if (e.key === "Enter") $("add-word").click(); });
+
+const SAMPLE = `I realized teh colour of the center was wrong, so we will organize a meeting.
+
+Its a good idea to check you're writing before you send it. Their going to analyze the the results tomorrow, and I recieve alot of emails about it.
+
+This is an test of the system. i think she dont know the answer. We canceled the trip because the weather was very unique and in order to stay safe we basically decided to stay at home and watch a film, read a book and make an omelet.`;
+$("sample").onclick = () => { textarea.value = SAMPLE; lastValue = SAMPLE; issues = []; render(); check(); textarea.focus(); };
+$("clear").onclick = () => { textarea.value = ""; lastValue = ""; issues = []; render(); statusEl.textContent = ""; textarea.focus(); };
+
+// ---------------------------------------------------------------------------
+// 6. Start-up: decode the embedded engine and hand it to the worker.
+// ---------------------------------------------------------------------------
+(async () => {
+  try {
+    const base64 = document.getElementById("engine-wasm").textContent.trim();
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const started = performance.now();
+    await engine("init", { wasm: bytes.buffer, settings: engineSettings(), words }, [bytes.buffer]);
+    statusEl.textContent = `Ready (loaded in ${Math.round(performance.now() - started)} ms)`;
+    $("loading").classList.add("hidden");
+    renderWords();
+    textarea.value = store.get("draft", "");
+    lastValue = textarea.value;
+    if (textarea.value) check();
+    textarea.focus();
+  } catch (error) {
+    $("loading").textContent = "Sorry, the checker failed to start: " + error.message;
+  }
+})();
+
+// Keep your draft if you close the page (this browser only).
+addEventListener("beforeunload", () => store.set("draft", textarea.value));
+</script>
+</body>
+</html>

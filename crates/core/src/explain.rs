@@ -8,6 +8,8 @@
 pub const BRITISH_ISE_RULE: &str = "BritishIse";
 /// Our own rule key for other American → British spellings.
 pub const BRITISH_SPELLING_RULE: &str = "BritishSpelling";
+/// Our own rule key for wordy phrases.
+pub const WORDINESS_RULE: &str = "Wordiness";
 
 /// Hand-written explanation for a rule, if we have one.
 pub fn explanation_for(rule: &str) -> Option<&'static str> {
@@ -19,6 +21,9 @@ pub fn explanation_for(rule: &str) -> Option<&'static str> {
         BRITISH_SPELLING_RULE => {
             "This is the American spelling. British English writes it differently, \
              for example mould, catalogue, cosy, cancelled and jewellery."
+        }
+        WORDINESS_RULE => {
+            "Shorter phrasing says the same thing and is easier to read."
         }
         "SpellCheck" => {
             "This word isn't in the British English dictionary or your personal \

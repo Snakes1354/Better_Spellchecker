@@ -3,7 +3,7 @@
 #   wasm  - the engine compiled for browsers (test page + Chrome extension)
 [workspace]
 resolver = "3"
-members = ["crates/core"]
+members = ["crates/core", "crates/wasm"]
 
 [workspace.package]
 version = "0.1.0"

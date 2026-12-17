@@ -1,0 +1,23 @@
+# Runs the engine tests and builds the offline test page on every push.
+# The page appears under the run's "Artifacts" section as "test-page".
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Engine tests
+        run: cargo test -p bs_core --release
+      - name: Install wasm-bindgen
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - name: Build test page
+        run: ./scripts/build-test-page.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-page
+          path: dist/better-spellchecker-test.html

@@ -14,6 +14,7 @@ pub mod autocorrect;
 pub mod explain;
 pub mod ise;
 pub mod us_uk;
+pub mod wordy;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use harper_core::spell::{Dictionary, FstDictionary, MergedDictionary, MutableDic
 use harper_core::{Dialect, DictWordMetadata, Document, Span, TokenKind};
 use serde::{Deserialize, Serialize};
 
-use explain::{BRITISH_ISE_RULE, BRITISH_SPELLING_RULE};
+use explain::{BRITISH_ISE_RULE, BRITISH_SPELLING_RULE, WORDINESS_RULE};
 
 /// The three groups of checks from the spec. Each can be switched on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +40,15 @@ pub enum Category {
 }
 
 impl Category {
+    /// Which group a rule's issues belong to.
+    fn of(rule: &str, kind: LintKind) -> Self {
+        // A few Harper rules are about style but are filed under other kinds.
+        match rule {
+            "Hedging" | "FillerWords" | "LongSentences" | "BoringWords" | "SpelledNumbers" => Category::Style,
+            _ => Self::from_lint_kind(kind),
+        }
+    }
+
     /// Sort Harper's ~20 kinds of mistake into our three groups.
     fn from_lint_kind(kind: LintKind) -> Self {
         match kind {
@@ -147,6 +157,10 @@ impl Checker {
             if self.rule_enabled(BRITISH_SPELLING_RULE) {
                 by_rule.insert(BRITISH_SPELLING_RULE.to_string(), spelling);
             }
+        }
+
+        if self.settings.style && self.rule_enabled(WORDINESS_RULE) {
+            by_rule.insert(WORDINESS_RULE.to_string(), Self::wordy_lints(source));
         }
 
         // Several rules can flag the same word ("alot" is caught three times).
@@ -287,9 +301,39 @@ impl Checker {
         (ise_lints, other_lints)
     }
 
+    /// Our wordiness rule: "in order to" → "to".
+    fn wordy_lints(source: &[char]) -> Vec<Lint> {
+        wordy::find(source)
+            .into_iter()
+            .map(|(start, mut end, shorter)| {
+                let original: String = source[start..end].iter().collect();
+                let (suggestion, message) = if shorter.is_empty() {
+                    // Removing a word: take the following space with it.
+                    if source.get(end) == Some(&' ') {
+                        end += 1;
+                    }
+                    (Suggestion::Remove, format!("\u{201c}{}\u{201d} can usually be cut.", original.trim()))
+                } else {
+                    let short = ise::match_case(&original, shorter);
+                    (
+                        Suggestion::ReplaceWith(short.chars().collect()),
+                        format!("\u{201c}{original}\u{201d} can be shortened to \u{201c}{short}\u{201d}."),
+                    )
+                };
+                Lint {
+                    span: Span::new(start, end),
+                    lint_kind: LintKind::Style,
+                    suggestions: vec![suggestion],
+                    message,
+                    priority: 127,
+                }
+            })
+            .collect()
+    }
+
     /// Turn a Harper lint into our `Issue`, applying the category switches.
     fn to_issue(&self, rule: &str, lint: &Lint, source: &[char], utf16: &Utf16Index) -> Option<Issue> {
-        let category = Category::from_lint_kind(lint.lint_kind);
+        let category = Category::of(rule, lint.lint_kind);
         if !self.category_enabled(category) {
             return None;
         }
