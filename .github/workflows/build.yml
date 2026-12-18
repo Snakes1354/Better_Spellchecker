@@ -1,5 +1,5 @@
-# Runs the engine tests and builds the offline test page on every push.
-# The page appears under the run's "Artifacts" section as "test-page".
+# Runs the engine tests and builds the test page and Chrome extension on every push.
+# Both appear under the run's "Artifacts" section.
 name: build
 on: [push, workflow_dispatch]
 jobs:
@@ -17,7 +17,13 @@ jobs:
         run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - name: Build test page
         run: ./scripts/build-test-page.sh
+      - name: Build Chrome extension
+        run: ./scripts/build-extension.sh
       - uses: actions/upload-artifact@v4
         with:
           name: test-page
           path: dist/better-spellchecker-test.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome-extension
+          path: dist/better-spellchecker-extension/

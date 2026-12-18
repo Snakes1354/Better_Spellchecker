@@ -9,6 +9,9 @@ built on [Harper](https://writewithharper.com)'s open-source engine.
 ## Status
 - **M1 (done): engine + offline test page.** `dist/better-spellchecker-test.html`:
   open it in Chrome, paste text, click underlines.
+- **M2 (done): Chrome extension for normal websites.** Underlines in text boxes and rich
+  editors (Gmail, Discord web, comment boxes), fix card with explanation, dictionary,
+  autocorrect, pause per site. Google Docs is skipped until M3.
 
 ## Layout
 | Path | What it is |
@@ -16,6 +19,7 @@ built on [Harper](https://writewithharper.com)'s open-source engine.
 | `crates/core` | The checking engine: Harper + strict -ise + US→UK spellings + wordiness + explanations + dictionary + autocorrect |
 | `crates/wasm` | The engine compiled for browsers |
 | `web/test-page` | The test page template |
+| `extension` | The Chrome extension (engine runs in a hidden offscreen page) |
 | `scripts/` | Build scripts |
 
 ## For developers
@@ -23,6 +27,7 @@ built on [Harper](https://writewithharper.com)'s open-source engine.
 cargo test -p bs_core --release                       # engine tests
 cargo run -p bs_core --release --example check -- "Some text"   # check text from the terminal
 ./scripts/build-test-page.sh                          # builds dist/better-spellchecker-test.html
+./scripts/build-extension.sh                          # builds dist/better-spellchecker-extension(.zip)
 ```
 The test page build needs the `wasm32-unknown-unknown` Rust target and
 `cargo install wasm-bindgen-cli --version 0.2.130`.
