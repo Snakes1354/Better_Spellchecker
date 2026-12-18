@@ -1,0 +1,63 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fake Docs</title>
+<style>
+ body{margin:0;font-family:Arial;background:#f8f9fa}
+ .kix-appview-editor{position:absolute;top:60px;left:0;right:0;bottom:0;overflow:auto}
+ .kix-page-paginated{width:816px;height:1400px;margin:20px auto;background:#fff;box-shadow:0 1px 3px #0003;position:relative}
+ svg{position:absolute;left:0;top:0}
+ .toolbar{height:60px;background:#fff;border-bottom:1px solid #ddd;font:14px Arial;display:flex;align-items:center;padding-left:20px}
+ .docs-texteventtarget-iframe{position:absolute;left:-10000px;top:0;width:10px;height:10px}
+</style></head><body>
+<div class="toolbar">Fake Google Docs (test stand-in) — mode: <b id="mode"></b></div>
+<div class="kix-appview-editor"><div class="kix-page-paginated"><svg id="svg" width="816" height="1400"></svg></div></div>
+<iframe class="docs-texteventtarget-iframe"></iframe>
+<script>
+const mode = new URLSearchParams(location.search).get('mode') || 'a';
+document.getElementById('mode').textContent = mode;
+const FONT = '15px Arial', LINE = 24, LEFT = 96, TOP = 96, WIDTH = 560;
+let text = "We will organize teh meeting tomorrow and I recieve alot of emails about it.\nIts a good idea to analyze the the results. This sentence wraps onto a second line because it is quite long indeed.";
+let sel = { start: text.length, end: text.length };
+const ctx = document.createElement('canvas').getContext('2d'); ctx.font = FONT;
+const NS = 'http://www.w3.org/2000/svg';
+let annotate = false;
+function render() {
+  const svg = document.getElementById('svg'); svg.textContent = '';
+  let y = TOP;
+  for (const para of text.split('\n')) {
+    // wrap
+    const words = para.split(/(?<= )/); let line = '';
+    const lines = [];
+    for (const w of words) { if (line && ctx.measureText(line + w).width > WIDTH) { lines.push(line); line = w; } else line += w; }
+    lines.push(line);
+    for (const l of lines) {
+      const t = document.createElementNS(NS, 'text'); t.setAttribute('x', LEFT); t.setAttribute('y', y + 17); t.setAttribute('font-family', 'Arial'); t.setAttribute('font-size', '15'); t.setAttribute('xml:space', 'preserve'); t.textContent = l; svg.append(t);
+      if (annotate && l) { const r = document.createElementNS(NS, 'rect'); r.setAttribute('x', LEFT); r.setAttribute('y', y); r.setAttribute('width', ctx.measureText(l).width); r.setAttribute('height', LINE - 4); r.setAttribute('fill', 'transparent'); r.setAttribute('aria-label', l.replace(/ /g, '\u00a0')); r.setAttribute('data-font-css', FONT); svg.append(r); }
+      y += LINE;
+    }
+    y += 12; // paragraph spacing
+  }
+}
+function insert(s) { text = text.slice(0, sel.start) + s + text.slice(sel.end); sel.start = sel.end = sel.start + s.length; render(); }
+addEventListener('DOMContentLoaded', () => {
+  // Real Docs only does this for allowlisted extension IDs.
+  const allowed = window._docs_annotate_canvas_by_ext === 'hokifickgkhplphjiodbggjmoafhignh';
+  annotate = (mode === 'a' && allowed) || mode === 'b';
+  if (mode === 'a' && allowed) {
+    window._docs_annotate_getAnnotatedText = async () => ({
+      getText: () => '\u0003' + text + '\n',
+      setSelection: (s, e) => { sel = { start: s - 1, end: e - 1 }; },
+      getSelection: () => [{ anchor: sel.start + 1, focus: sel.end + 1 }],
+    });
+  }
+  const frame = document.querySelector('.docs-texteventtarget-iframe');
+  const fdoc = frame.contentDocument; fdoc.body.innerHTML = '<div contenteditable="true"></div>';
+  const target = fdoc.querySelector('[contenteditable]');
+  target.addEventListener('keydown', (e) => {
+    if (e.key.length === 1 && !e.ctrlKey) { e.preventDefault(); insert(e.key); }
+    else if (e.key === 'Backspace') { e.preventDefault(); if (sel.start === sel.end && sel.start > 0) sel.start--; insert(''); }
+  });
+  target.addEventListener('paste', (e) => { e.preventDefault(); insert(e.clipboardData.getData('text/plain')); });
+  document.querySelector('.kix-appview-editor').addEventListener('mousedown', () => setTimeout(() => target.focus(), 0));
+  render();
+  window.__fakeDocs = { get text() { return text; }, get sel() { return sel; }, caretToEnd() { sel = { start: text.length, end: text.length }; } };
+});
+</script></body></html>

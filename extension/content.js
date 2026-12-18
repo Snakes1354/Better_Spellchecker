@@ -14,39 +14,15 @@
   if (window.__betterSpellchecker) return; // already running in this frame
   window.__betterSpellchecker = true;
 
-  const CHECK_DELAY_MS = 200;     // pause after typing before checking
-  const MAX_TEXT_LENGTH = 100_000; // don't check enormous fields
-  const MAX_UNDERLINES = 300;
+  const BS = globalThis.BetterSpellchecker; // shared helpers from ui.js
+  const { engine, settings, isPaused } = BS;
+  const CHECK_DELAY_MS = 200; // pause after typing before checking
 
-  // ---------------------------------------------------------------------------
-  // Settings (stored on this computer by Chrome).
-  // ---------------------------------------------------------------------------
-  let settings = { autocorrect: true, hideNativeSpellcheck: true, pausedSites: [] };
-  const extensionAlive = () => Boolean(chrome.runtime?.id); // false after the extension is reloaded
-
-  chrome.storage.local.get("settings").then(({ settings: stored }) => {
-    settings = { ...settings, ...stored };
-    if (isPaused()) endSession();
-  });
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area !== "local") return;
-    if (changes.settings) {
-      settings = { ...settings, ...changes.settings.newValue };
-      if (isPaused()) endSession();
-    }
+  BS.onSettingsChange((changed) => {
+    if (isPaused()) { endSession(); return; }
     // Settings or dictionary changed: re-check what's on screen.
-    if (session && (changes.settings || changes.words)) scheduleCheck(0);
+    if (session) scheduleCheck(0);
   });
-
-  const isPaused = () => settings.pausedSites?.includes(location.hostname);
-
-  /** Ask the engine (via the background) to do something. */
-  async function engine(type, payload) {
-    if (!extensionAlive()) throw new Error("extension reloaded");
-    const reply = await chrome.runtime.sendMessage({ to: "engine", type, payload });
-    if (!reply?.ok) throw new Error(reply?.error ?? "no reply");
-    return reply.result;
-  }
 
   // ---------------------------------------------------------------------------
   // 1. Which fields do we check?
@@ -274,59 +250,9 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 3. The overlay: underlines and the suggestion card, in an isolated layer
-  //    (a "shadow root") so the page's styles can't affect it and vice versa.
+  // 3. The overlay (underlines + card) comes from ui.js.
   // ---------------------------------------------------------------------------
-  const overlay = (() => {
-    const host = document.createElement("better-spellchecker");
-    host.style.cssText = "all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483647;";
-    const root = host.attachShadow({ mode: "open" });
-    root.innerHTML = `
-      <style>
-        :host { all: initial; }
-        .mirror { position: fixed; visibility: hidden; overflow: hidden; pointer-events: none; border-color: transparent; margin: 0; }
-        .bar { position: fixed; height: 2px; border-radius: 1px; pointer-events: none; }
-        .bar.spelling { background: #d93025; }
-        .bar.grammar  { background: #1a73e8; }
-        .bar.style    { background: #188038; }
-        .card { position: fixed; width: 320px; box-sizing: border-box; background: #fff; color: #1d1d1f;
-                border: 1px solid #e3e1dc; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18);
-                padding: 14px 16px; font: 14.5px/1.45 "Segoe UI", system-ui, sans-serif; display: none; text-align: left; }
-        .card.open { display: block; }
-        .kind { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .05em; }
-        .kind.spelling { color: #d93025; } .kind.grammar { color: #1a73e8; } .kind.style { color: #188038; }
-        .message { margin: 6px 0 10px; }
-        .fixes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-        button { font: inherit; font-size: 14px; border: 1px solid #e3e1dc; background: #fff; color: #1d1d1f;
-                 padding: 4px 11px; border-radius: 8px; cursor: pointer; }
-        button:hover { background: #f1f0ec; }
-        button.primary { background: #1d1d1f; color: #fff; border-color: #1d1d1f; }
-        button.primary:hover { background: #3a3a3d; }
-        button.link { border: 0; background: none; padding: 2px 0; color: #6b6b70; text-decoration: underline; font-size: 13px; }
-        .why { background: #f6f5f2; border-radius: 8px; padding: 8px 10px; font-size: 13px; color: #3c3c40; margin-bottom: 10px; }
-        .why b { display: block; font-size: 11.5px; color: #6b6b70; margin-bottom: 2px; }
-        .actions { display: flex; gap: 14px; }
-      </style>
-      <div class="mirror"><div class="mirror-inner"></div></div>
-      <div class="bars"></div>
-      <div class="card" role="dialog" aria-label="Spelling suggestion">
-        <div class="kind"></div>
-        <div class="message"></div>
-        <div class="fixes"></div>
-        <div class="why"><b>Why</b><span class="why-text"></span></div>
-        <div class="actions">
-          <button class="link add">Add to dictionary</button>
-          <button class="link ignore">Ignore</button>
-        </div>
-      </div>`;
-    const $ = (selector) => root.querySelector(selector);
-    return {
-      host, root,
-      mirror: $(".mirror"), mirrorInner: $(".mirror-inner"), bars: $(".bars"), card: $(".card"),
-      attach() { if (!host.isConnected) document.documentElement.append(host); },
-      $,
-    };
-  })();
+  const overlay = BS.createOverlay();
 
   // ---------------------------------------------------------------------------
   // 4. The session: the field you're typing in, its text and its issues.
@@ -362,8 +288,8 @@
     }
     resizeObserver.unobserve(el);
     session = null;
-    closeCard();
-    overlay.bars.textContent = "";
+    overlay.closeCard();
+    overlay.clearBars();
   }
 
   function scheduleCheck(delay = CHECK_DELAY_MS) {
@@ -376,7 +302,7 @@
     const current = session;
     const generation = ++checkGeneration;
     const text = current.adapter.getText();
-    if (text.length > MAX_TEXT_LENGTH || !text.trim()) {
+    if (text.length > BS.MAX_TEXT_LENGTH || !text.trim()) {
       current.text = text;
       current.issues = [];
       render();
@@ -391,26 +317,9 @@
     // Drop results if you typed more, or moved to another field, meanwhile.
     if (generation !== checkGeneration || session !== current) return;
     current.text = text;
-    current.issues = found.filter((i) => !ignored.has(i.rule + "|" + i.text)).slice(0, MAX_UNDERLINES);
+    current.issues = found.filter((i) => !ignored.has(i.rule + "|" + i.text)).slice(0, BS.MAX_UNDERLINES);
     render();
     overlay.host.dataset.checked = String(Date.now()); // lets automated tests know a check finished
-  }
-
-  /**
-   * After an edit, keep underlines that weren't touched and move the ones after
-   * the edit, so nothing jumps around while the next check runs.
-   */
-  function shiftIssues(oldText, newText) {
-    let prefix = 0;
-    while (prefix < oldText.length && prefix < newText.length && oldText[prefix] === newText[prefix]) prefix++;
-    let suffix = 0;
-    while (suffix < oldText.length - prefix && suffix < newText.length - prefix
-      && oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]) suffix++;
-    const editEndOld = oldText.length - suffix;
-    const delta = newText.length - oldText.length;
-    session.issues = session.issues
-      .filter((i) => i.end < prefix || i.start >= editEndOld)
-      .map((i) => (i.start >= editEndOld ? { ...i, start: i.start + delta, end: i.end + delta } : i));
   }
 
   // ---------------------------------------------------------------------------
@@ -424,11 +333,11 @@
   }
 
   function render() {
-    overlay.bars.textContent = "";
-    if (!session || !session.el.isConnected) { session && endSession(); return; }
+    if (!session) { overlay.clearBars(); return; }
+    if (!session.el.isConnected) { endSession(); return; }
     const { el, adapter, issues } = session;
     const box = el.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0) return;
+    if (box.width === 0 || box.height === 0) { overlay.clearBars(); return; }
 
     // Only draw inside the field's visible area.
     const clip = {
@@ -436,102 +345,38 @@
       right: box.left + el.clientLeft + el.clientWidth, bottom: box.top + el.clientTop + el.clientHeight,
     };
     if (adapter instanceof ContentEditableAdapter) adapter.getText(); // refresh node positions
-
     session.rects = adapter.rectsFor(issues.map((i) => [i.start, i.end]));
-    const fragment = document.createDocumentFragment();
-    session.rects.forEach((rects, index) => {
-      for (const rect of rects) {
-        const left = Math.max(rect.left, clip.left);
-        const right = Math.min(rect.right, clip.right);
-        const y = rect.bottom - 1;
-        if (right <= left || y < clip.top || y > clip.bottom + 2) continue;
-        const bar = document.createElement("div");
-        bar.className = "bar " + issues[index].category;
-        bar.style.left = left + "px";
-        bar.style.top = y + "px";
-        bar.style.width = right - left + "px";
-        fragment.append(bar);
-      }
-    });
-    overlay.bars.append(fragment);
+    overlay.drawBars(issues, session.rects, clip);
   }
 
   // ---------------------------------------------------------------------------
   // 6. Suggestion card.
   // ---------------------------------------------------------------------------
-  let cardIssue = null;
-  const CATEGORY_NAMES = { spelling: "Spelling", grammar: "Grammar & punctuation", style: "Style & clarity" };
-
-  function issueAt(x, y) {
-    if (!session) return null;
-    const index = session.rects.findIndex((rects) =>
-      rects.some((r) => x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 2 && y <= r.bottom + 3));
-    return index >= 0 ? { issue: session.issues[index], rect: session.rects[index][0] } : null;
-  }
-
-  function openCard(issue, rect) {
-    cardIssue = issue;
-    const { card, $ } = overlay;
-    $(".kind").textContent = CATEGORY_NAMES[issue.category];
-    $(".kind").className = "kind " + issue.category;
-    $(".message").textContent = issue.message;
-    $(".why-text").textContent = issue.explanation || "No extra explanation for this rule yet.";
-    $(".add").style.display = issue.category === "spelling" ? "" : "none";
-
-    const fixes = $(".fixes");
-    fixes.textContent = "";
-    issue.fixes.forEach((fix, i) => {
-      const button = document.createElement("button");
-      button.textContent = fix.label;
-      if (i === 0) button.className = "primary";
-      button.addEventListener("click", () => applyFix(issue, fix.replacement));
-      fixes.append(button);
+  function openCardAt(x, y) {
+    const index = session ? BS.hitTest(session.rects, x, y) : -1;
+    if (index < 0) { overlay.closeCard(); return; }
+    overlay.openCard(session.issues[index], session.rects[index][0], {
+      onFix(issue, replacement) {
+        if (!session) return;
+        // Only apply if the text is still what was checked.
+        if (session.adapter.getText().slice(issue.start, issue.end) !== issue.text) { scheduleCheck(0); return; }
+        session.adapter.replace(issue.start, issue.end, replacement);
+      },
+      onIgnore(issue) {
+        if (!session) return;
+        ignored.add(issue.rule + "|" + issue.text);
+        session.issues = session.issues.filter((i) => !(i.rule === issue.rule && i.text === issue.text));
+        render();
+      },
     });
-
-    card.classList.add("open");
-    const below = rect.bottom + 8;
-    const top = below + card.offsetHeight > innerHeight ? rect.top - card.offsetHeight - 8 : below;
-    card.style.top = Math.max(8, top) + "px";
-    card.style.left = Math.min(Math.max(8, rect.left), innerWidth - card.offsetWidth - 8) + "px";
   }
-
-  function closeCard() {
-    cardIssue = null;
-    overlay.card.classList.remove("open");
-  }
-
-  function applyFix(issue, replacement) {
-    closeCard();
-    if (!session) return;
-    // Only apply if the text is still what was checked.
-    if (session.adapter.getText().slice(issue.start, issue.end) !== issue.text) { scheduleCheck(0); return; }
-    session.adapter.replace(issue.start, issue.end, replacement);
-  }
-
-  // Keep the focus in the text field when clicking buttons on the card.
-  overlay.card.addEventListener("mousedown", (event) => event.preventDefault());
-  overlay.$(".ignore").addEventListener("click", () => {
-    if (!cardIssue || !session) return;
-    ignored.add(cardIssue.rule + "|" + cardIssue.text);
-    session.issues = session.issues.filter((i) => !(i.rule === cardIssue.rule && i.text === cardIssue.text));
-    closeCard();
-    render();
-  });
-  overlay.$(".add").addEventListener("click", async () => {
-    if (!cardIssue) return;
-    const word = cardIssue.text.trim();
-    closeCard();
-    const { words = [] } = await chrome.storage.local.get("words");
-    if (!words.includes(word)) await chrome.storage.local.set({ words: [...words, word] });
-    // The background updates the engine; storage.onChanged then triggers a re-check.
-  });
 
   // ---------------------------------------------------------------------------
   // 7. Autocorrect: after a space or punctuation, fix the word just finished.
   // ---------------------------------------------------------------------------
   async function maybeAutocorrect(event) {
     if (!settings.autocorrect || event.inputType !== "insertText") return;
-    if (!/^[\s.,;:!?)]$/.test(event.data ?? "")) return;
+    if (!BS.AUTOCORRECT_TRIGGER.test(event.data ?? "")) return;
     const current = session;
     const text = current.adapter.getText();
     const caret = current.adapter.getCaret();
@@ -561,9 +406,9 @@
   const resizeObserver = new ResizeObserver(queueRender);
 
   document.addEventListener("focusin", (event) => {
-    if (!extensionAlive() || isPaused()) return;
+    if (!BS.extensionAlive() || isPaused()) return;
     const target = event.composedPath()[0];
-    if (overlay.host.contains(target) || target === overlay.host) return;
+    if (overlay.contains(event)) return;
     const field = checkableField(target);
     if (field) startSession(field);
   }, true);
@@ -571,9 +416,9 @@
   document.addEventListener("input", (event) => {
     if (!session || !session.el.contains(event.composedPath()[0])) return;
     const newText = session.adapter.getText();
-    shiftIssues(session.text, newText);
+    session.issues = BS.shiftIssues(session.issues, session.text, newText);
     session.text = newText;
-    closeCard();
+    overlay.closeCard();
     render();
     maybeAutocorrect(event);
     scheduleCheck();
@@ -582,8 +427,8 @@
   // Clicking on an underlined word opens the card.
   document.addEventListener("mouseup", (event) => {
     if (event.button !== 0 || !session) return;
-    if (event.composedPath().includes(overlay.host)) return;
-    if (!session.el.contains(event.composedPath()[0])) { closeCard(); return; }
+    if (overlay.contains(event)) return;
+    if (!session.el.contains(event.composedPath()[0])) { overlay.closeCard(); return; }
     // Let the browser place the caret first, then look under the pointer.
     setTimeout(() => {
       if (!session) return;
@@ -593,16 +438,15 @@
         ? el.selectionStart !== el.selectionEnd
         : !document.getSelection()?.isCollapsed;
       if (selecting) return;
-      const hit = issueAt(event.clientX, event.clientY);
-      hit ? openCard(hit.issue, hit.rect) : closeCard();
+      openCardAt(event.clientX, event.clientY);
     }, 0);
   }, true);
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && cardIssue) closeCard();
+    if (event.key === "Escape" && overlay.cardOpen) overlay.closeCard();
   }, true);
-  document.addEventListener("scroll", () => { closeCard(); queueRender(); }, true);
-  addEventListener("resize", () => { closeCard(); queueRender(); });
+  document.addEventListener("scroll", () => { overlay.closeCard(); queueRender(); }, true);
+  addEventListener("resize", () => { overlay.closeCard(); queueRender(); });
 
   // If the field you focus is already focused when we load (e.g. autofocus).
   const initial = checkableField(document.activeElement);
